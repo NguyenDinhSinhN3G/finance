@@ -1,0 +1,14 @@
+﻿################################################################################
+# This .gitignore file was automatically created by Microsoft(R) Visual Studio.
+################################################################################
+
+/src/FinanceApp.API/bin/Debug/net8.0
+/src/FinanceApp.API/obj
+/src/FinanceApp.Application/bin/Debug/net8.0
+/src/FinanceApp.Application/obj
+/src/FinanceApp.Domain/bin/Debug/net8.0
+/src/FinanceApp.Domain/obj
+/src/FinanceApp.Infrastructure/bin/Debug/net8.0
+/src/FinanceApp.Infrastructure/obj
+/.vs/FinanceApp/FileContentIndex
+/.vs/FinanceApp
