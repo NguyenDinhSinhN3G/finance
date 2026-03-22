@@ -25,6 +25,99 @@ public class ReportService : IReportService
     public Task<ServiceResult<ReportResponseDto>> GetMonthlyAsync(Guid userId, DateTime fromUtc, DateTime toUtc, CancellationToken ct = default) =>
         BuildReportAsync(userId, fromUtc, toUtc, ReportGranularity.Month, ct);
 
+    public async Task<ServiceResult<BudgetUsageReportDto>> GetBudgetUsageAsync(
+        Guid userId,
+        DateTime fromUtc,
+        DateTime toUtc,
+        string granularity,
+        CancellationToken ct = default)
+    {
+        if (toUtc < fromUtc)
+            return ServiceResult<BudgetUsageReportDto>.Fail("VALIDATION_ERROR", "End date must be on or after start date.");
+
+        var g = ParseBudgetGranularity(granularity);
+        if (g is null)
+            return ServiceResult<BudgetUsageReportDto>.Fail("VALIDATION_ERROR", "granularity must be daily, weekly, or monthly.");
+
+        var fromDay = fromUtc.Date;
+        var toDay = toUtc.Date;
+
+        var budgetRows = await _db.UserCategoryBudgets.AsNoTracking()
+            .Include(b => b.Category)
+            .Where(b => b.UserId == userId && !b.Category.IsDeleted)
+            .ToListAsync(ct);
+
+        var budgets = budgetRows
+            .Where(b => b.Category.IsSystem || b.Category.UserId == userId)
+            .ToList();
+
+        if (budgets.Count == 0)
+        {
+            return ServiceResult<BudgetUsageReportDto>.Ok(new BudgetUsageReportDto
+            {
+                Granularity = BudgetGranularityLabel(g.Value),
+                FromUtc = fromUtc,
+                ToUtc = toUtc,
+                Categories = Array.Empty<CategoryBudgetUsageDto>()
+            });
+        }
+
+        var catIds = budgets.Select(b => b.CategoryId).ToHashSet();
+        var expenseTxs = await _db.Transactions.AsNoTracking()
+            .Where(t => t.UserId == userId && !t.IsDeleted
+                && t.Type == TransactionTypes.Expense
+                && catIds.Contains(t.CategoryId)
+                && t.TransactionDate >= fromUtc && t.TransactionDate <= toUtc)
+            .ToListAsync(ct);
+
+        var bucketDefs = EnumerateBudgetBuckets(fromDay, toDay, g.Value);
+        var categories = new List<CategoryBudgetUsageDto>();
+
+        foreach (var b in budgets.OrderBy(x => x.Category.Name))
+        {
+            var limit = b.MonthlyExpenseLimit;
+            var buckets = new List<BudgetUsageBucketDto>();
+
+            foreach (var (start, endEx, key) in bucketDefs)
+            {
+                var spent = expenseTxs
+                    .Where(t => t.CategoryId == b.CategoryId && t.TransactionDate >= start && t.TransactionDate < endEx)
+                    .Sum(t => t.Amount);
+
+                var allowance = SumAllowanceInBucket(start, endEx, fromDay, toDay, limit);
+                var remaining = allowance - spent;
+                decimal? pct = allowance > 0 ? Math.Round(spent / allowance * 100, 2) : null;
+
+                buckets.Add(new BudgetUsageBucketDto
+                {
+                    Key = key,
+                    PeriodStartUtc = start,
+                    PeriodEndUtc = endEx.AddTicks(-1),
+                    Expense = spent,
+                    BudgetAllowance = allowance,
+                    Remaining = remaining,
+                    PercentUsed = pct
+                });
+            }
+
+            categories.Add(new CategoryBudgetUsageDto
+            {
+                CategoryId = b.CategoryId,
+                CategoryName = b.Category.Name,
+                MonthlyExpenseLimit = limit,
+                Buckets = buckets
+            });
+        }
+
+        return ServiceResult<BudgetUsageReportDto>.Ok(new BudgetUsageReportDto
+        {
+            Granularity = BudgetGranularityLabel(g.Value),
+            FromUtc = fromUtc,
+            ToUtc = toUtc,
+            Categories = categories
+        });
+    }
+
     public async Task<ServiceResult<DashboardSummaryDto>> GetDashboardAsync(Guid userId, CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
@@ -213,6 +306,85 @@ public class ReportService : IReportService
     {
         var days = ((int)dateUtc.DayOfWeek - (int)DayOfWeek.Monday + 7) % 7;
         return dateUtc.AddDays(-days);
+    }
+
+    private static ReportGranularity? ParseBudgetGranularity(string? granularity)
+    {
+        if (string.IsNullOrWhiteSpace(granularity)) return null;
+        return granularity.Trim().ToLowerInvariant() switch
+        {
+            "daily" or "day" => ReportGranularity.Day,
+            "weekly" or "week" => ReportGranularity.Week,
+            "monthly" or "month" => ReportGranularity.Month,
+            _ => null
+        };
+    }
+
+    private static string BudgetGranularityLabel(ReportGranularity g) => g switch
+    {
+        ReportGranularity.Day => "daily",
+        ReportGranularity.Week => "weekly",
+        ReportGranularity.Month => "monthly",
+        _ => "daily"
+    };
+
+    private static IReadOnlyList<(DateTime Start, DateTime EndExclusive, string Key)> EnumerateBudgetBuckets(
+        DateTime fromDay,
+        DateTime toDay,
+        ReportGranularity g)
+    {
+        var list = new List<(DateTime, DateTime, string)>();
+        if (g == ReportGranularity.Day)
+        {
+            for (var d = fromDay; d <= toDay; d = d.AddDays(1))
+                list.Add((d, d.AddDays(1), d.ToString("yyyy-MM-dd")));
+        }
+        else if (g == ReportGranularity.Week)
+        {
+            var cursor = StartOfWeekUtc(fromDay);
+            while (cursor <= toDay)
+            {
+                var start = cursor;
+                var end = cursor.AddDays(7);
+                list.Add((start, end, $"{start:yyyy-MM-dd}_week"));
+                cursor = end;
+            }
+        }
+        else
+        {
+            var cursor = new DateTime(fromDay.Year, fromDay.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+            var endMonth = new DateTime(toDay.Year, toDay.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+            while (cursor <= endMonth)
+            {
+                var start = cursor;
+                var end = cursor.AddMonths(1);
+                list.Add((start, end, start.ToString("yyyy-MM")));
+                cursor = end;
+            }
+        }
+
+        return list;
+    }
+
+    private static decimal DailyShareForCalendarDay(DateTime dayUtc, decimal monthlyLimit) =>
+        monthlyLimit / DateTime.DaysInMonth(dayUtc.Year, dayUtc.Month);
+
+    /// <summary>Tổng phần hạn mức phân bổ theo ngày (tháng / số ngày trong tháng) cho các ngày dương lịch nằm trong bucket và trong khoảng báo cáo.</summary>
+    private static decimal SumAllowanceInBucket(
+        DateTime bucketStart,
+        DateTime bucketEndExclusive,
+        DateTime reportFromDay,
+        DateTime reportToDay,
+        decimal monthlyLimit)
+    {
+        decimal sum = 0;
+        for (var d = bucketStart.Date; d < bucketEndExclusive.Date; d = d.AddDays(1))
+        {
+            if (d < reportFromDay || d > reportToDay) continue;
+            sum += DailyShareForCalendarDay(d, monthlyLimit);
+        }
+
+        return decimal.Round(sum, 2, MidpointRounding.AwayFromZero);
     }
 
     private enum ReportGranularity

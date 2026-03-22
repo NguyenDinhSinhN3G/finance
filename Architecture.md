@@ -145,6 +145,20 @@ public class Category
 }
 ```
 
+### 6.2.1 User category budget (`user_category_budgets`)
+
+Per-user, per-category **monthly expense cap** (calendar month, UTC). Unique `(user_id, category_id)`. Used only when comparing **expense** totals to allowances in reports.
+
+| Column | Type | Notes |
+|--------|------|-------|
+| `id` | UUID | PK |
+| `user_id` | UUID | FK → users |
+| `category_id` | UUID | FK → categories |
+| `monthly_expense_limit` | DECIMAL | > 0 when row exists |
+| `created_at`, `updated_at` | TIMESTAMP | |
+
+**Derived daily share:** `limit / DaysInMonth(year, month)` for each calendar day in that month. Weekly/monthly buckets in the budget report sum daily shares for days that fall inside both the bucket and the user-selected `from`–`to` range.
+
 ### 6.3 Transaction (`transactions`)
 
 | Column | Type | Notes |
@@ -290,6 +304,12 @@ Adjust partial index syntax per PostgreSQL version and query patterns.
 
 REST resources under `/api/categories`, `/api/accounts` with role and ownership rules per **`Requirement.md`**.
 
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/category-budgets` | List `{ categoryId, categoryName, monthlyExpenseLimit }` for the current user |
+| PUT | `/api/category-budgets/{categoryId}` | Body `{ monthlyExpenseLimit }` — upsert budget for a category the user may use |
+| DELETE | `/api/category-budgets/{categoryId}` | Remove budget row for that category |
+
 ### 8.4 Reports and dashboard
 
 | Method | Path | Description |
@@ -297,6 +317,7 @@ REST resources under `/api/categories`, `/api/accounts` with role and ownership 
 | GET | `/api/reports/daily` | Daily aggregates |
 | GET | `/api/reports/weekly` | Weekly aggregates |
 | GET | `/api/reports/monthly` | Monthly aggregates |
+| GET | `/api/reports/budget-usage` | Query: `from`, `to`, `granularity` = `daily` \| `weekly` \| `monthly` — expense vs derived allowance per category with buckets |
 | GET | `/api/dashboard/summary` | Day/week income & expense; **total + per-wallet current balances** (`walletBalances`, `totalBalance`) |
 
 Query parameters: `from`, `to`, timezone offset or IANA id as agreed.
@@ -317,6 +338,7 @@ Query parameters: `from`, `to`, timezone offset or IANA id as agreed.
 - Sum income and expense for the requested window.
 - Group by category and by source account.
 - Support combined dimensions (e.g. account + category) per product rules.
+- **Budget usage:** Load the user’s category budgets; for each category and each time bucket (day / week / month — same calendar rules as other reports), sum **expense** transactions in range; compute **allowance** as the sum of daily shares (`monthlyLimit / daysInMonth`) for each calendar day in the bucket intersected with `[from..to]`; return spent, allowance, remaining, and optional percent used.
 
 ---
 

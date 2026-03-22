@@ -55,7 +55,15 @@
 - **System default:** Provisioned by the system or Admin; available to all users when posting.
 - **User-defined:** Created and maintained by the user; visible and usable **only** by the creating user.
 
-### 4.4 Balance rules
+### 4.4 Monthly expense budget per category (optional)
+
+- For each **category the user may use**, the user may set a **monthly expense limit** (hạn mức chi theo tháng, calendar month in UTC per technical spec).
+- **Daily allowance (derived):** For budgeting and reports, the system treats the monthly limit as spread **evenly across calendar days** in that month: `daily_share = monthly_limit / number_of_days_in_that_month` (per calendar day, in the month the day belongs to).
+- **Weekly / monthly views:** Weekly allowance in a report bucket is the **sum of daily shares** for each calendar day in that week that falls inside the selected report date range. Monthly buckets use the same daily-share sum over days in the month that fall inside the range (so a full month sums to the monthly limit).
+- Budget rows apply only to **expense** transactions when comparing “spent vs allowance”; income does not consume the limit.
+- User can **update or remove** the limit per category; limits are **per user** (not shared across users).
+
+### 4.5 Balance rules
 
 - **Income:** increase the balance of the selected source account.
 - **Expense:** decrease the balance of the selected source account.
@@ -127,6 +135,7 @@
   - Income/expense by **category**.
   - Income/expense by **source account**, with optional filter or breakdown by **category**.
 - **Wallet balances (control):** Alongside period figures, show **current balance per wallet** and **total balance across all usable wallets** (point-in-time when the report is loaded), so the user can reconcile period flows with how much remains in each account.
+- **Budget usage (optional):** If the user has set **monthly expense limits** per category (**section 4.4**), the product must offer a report that compares **expense only** against the **derived allowance** for the selected range, with the same three granularities as other reports: **by day**, **by week**, and **by month** (user-chosen). For each bucket, show at least **spent**, **allowance**, **remaining**, and **percent used** where applicable.
 
 ---
 

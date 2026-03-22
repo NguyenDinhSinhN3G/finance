@@ -55,6 +55,21 @@ public class ReportsController : ApiControllerBase
         return FromResult(await _reports.GetMonthlyAsync(current.UserId.Value, fromUtc, toUtc, ct));
     }
 
+    [HttpGet("budget-usage")]
+    public async Task<IActionResult> BudgetUsage(
+        [FromServices] ICurrentUser current,
+        [FromQuery] DateTime from,
+        [FromQuery] DateTime to,
+        [FromQuery] string granularity,
+        CancellationToken ct)
+    {
+        if (current.UserId is null)
+            return Unauthorized();
+        var fromUtc = Normalize(from);
+        var toUtc = NormalizeEnd(to);
+        return FromResult(await _reports.GetBudgetUsageAsync(current.UserId.Value, fromUtc, toUtc, granularity, ct));
+    }
+
     private static DateTime Normalize(DateTime d) =>
         d.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(d, DateTimeKind.Utc) : d.ToUniversalTime();
 
